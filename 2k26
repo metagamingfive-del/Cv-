@@ -1,0 +1,174 @@
+"""
+NBA 2K26 Green Window Detector
+Uses computer vision to detect the green release window and auto-release
+"""
+
+import cv2
+import numpy as np
+import mss
+import time
+import keyboard
+import pyautogui
+from threading import Thread
+
+class GreenDetector:
+    def __init__(self):
+        # Configuration
+        self.enabled = False
+        self.shot_active = False
+        self.monitor_region = None  # Will be set during calibration
+        
+        # Green color range in HSV (adjust based on your game settings)
+        self.lower_green = np.array([40, 100, 100])
+        self.upper_green = np.array([80, 255, 255])
+        
+        # Shooting configuration
+        self.shoot_key = 'x'  # Change to your shoot button
+        self.toggle_key = 'f1'  # Toggle script on/off
+        self.calibrate_key = 'f2'  # Set shot meter region
+        
+        # Detection settings
+        self.green_threshold = 500  # Minimum green pixels to trigger
+        self.scan_delay = 0.001  # Very fast scanning (1ms)
+        
+        self.sct = mss.mss()
+        
+    def calibrate_region(self):
+        """Let user select the shot meter region"""
+        print("\n=== CALIBRATION MODE ===")
+        print("Click and drag to select your shot meter area")
+        print("The area should cover the entire shot meter bar\n")
+        
+        # Capture full screen
+        with mss.mss() as sct:
+            monitor = sct.monitors[1]
+            screenshot = sct.grab(monitor)
+            img = np.array(screenshot)
+            img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+        
+        # Let user select region
+        roi = cv2.selectROI("Select Shot Meter Region", img, False)
+        cv2.destroyAllWindows()
+        
+        if roi[2] > 0 and roi[3] > 0:
+            self.monitor_region = {
+                "top": roi[1],
+                "left": roi[0],
+                "width": roi[2],
+                "height": roi[3]
+            }
+            print(f"✓ Region set: {roi}")
+            print(f"  Position: ({roi[0]}, {roi[1]})")
+            print(f"  Size: {roi[2]}x{roi[3]}\n")
+            return True
+        else:
+            print("✗ Calibration cancelled\n")
+            return False
+    
+    def detect_green(self, frame):
+        """Detect green pixels in the frame"""
+        # Convert to HSV color space
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        
+        # Create mask for green color
+        mask = cv2.inRange(hsv, self.lower_green, self.upper_green)
+        
+        # Count green pixels
+        green_pixels = cv2.countNonZero(mask)
+        
+        return green_pixels, mask
+    
+    def scan_loop(self):
+        """Main scanning loop"""
+        print("Scanner started. Waiting for shots...\n")
+        
+        while True:
+            if not self.enabled:
+                time.sleep(0.1)
+                continue
+            
+            if self.monitor_region is None:
+                time.sleep(0.1)
+                continue
+            
+            try:
+                # Capture the shot meter region
+                screenshot = self.sct.grab(self.monitor_region)
+                frame = np.array(screenshot)
+                frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+                
+                # Detect green
+                green_pixels, mask = self.detect_green(frame)
+                
+                # If green detected and we're holding the shoot button
+                if green_pixels > self.green_threshold:
+                    if keyboard.is_pressed(self.shoot_key):
+                        # Release the button
+                        keyboard.release(self.shoot_key)
+                        print(f"🎯 GREEN DETECTED! Released ({green_pixels} pixels)")
+                        time.sleep(0.3)  # Cooldown before next shot
+                
+                time.sleep(self.scan_delay)
+                
+            except Exception as e:
+                print(f"Error in scan loop: {e}")
+                time.sleep(0.1)
+    
+    def toggle_script(self):
+        """Toggle the script on/off"""
+        self.enabled = not self.enabled
+        status = "ENABLED ✓" if self.enabled else "DISABLED ✗"
+        print(f"\n>>> Script {status} <<<\n")
+    
+    def setup_hotkeys(self):
+        """Setup keyboard hotkeys"""
+        keyboard.add_hotkey(self.toggle_key, self.toggle_script)
+        keyboard.add_hotkey(self.calibrate_key, self.calibrate_region)
+        
+        print("Hotkeys registered:")
+        print(f"  {self.toggle_key.upper()} - Toggle script on/off")
+        print(f"  {self.calibrate_key.upper()} - Calibrate shot meter region")
+        print(f"  Shoot button: {self.shoot_key.upper()}\n")
+    
+    def run(self):
+        """Main entry point"""
+        print("=" * 50)
+        print("NBA 2K26 GREEN WINDOW DETECTOR")
+        print("=" * 50)
+        print("\n⚠️  WARNING: This may violate game ToS. Use at own risk.\n")
+        
+        # Setup hotkeys
+        self.setup_hotkeys()
+        
+        # Initial calibration
+        print("Please calibrate the shot meter region first...")
+        print(f"Press {self.calibrate_key.upper()} to start calibration\n")
+        
+        # Start scanning thread
+        scanner_thread = Thread(target=self.scan_loop, daemon=True)
+        scanner_thread.start()
+        
+        print("Script is running. Press CTRL+C to exit.\n")
+        
+        try:
+            # Keep main thread alive
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            print("\n\nShutting down...")
+
+
+if __name__ == "__main__":
+    # Check requirements
+    try:
+        import cv2
+        import mss
+        import keyboard
+        import pyautogui
+    except ImportError as e:
+        print("Missing required packages. Install with:")
+        print("pip install opencv-python mss keyboard pyautogui numpy")
+        exit(1)
+    
+    detector = GreenDetector()
+    detector.run()
